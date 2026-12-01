@@ -104,10 +104,10 @@ setSolids([])
 
 const MAP_WIDTH = 8
 const MAP_HEIGHT = 8
-const TOTAL_TILES = MAP_WIDTH * MAP_HEIGHT // 64
-const FILL_THRESHOLD = 0.85 // grid considered "full" at 85%
-const SUPER_MODE_DURATION = 10000 // 10 seconds in ms
-const CIRCLE_RADIUS = 2 // radius of the orbiting ring
+const TOTAL_TILES = MAP_WIDTH * MAP_HEIGHT 
+const FILL_THRESHOLD = 0.85 
+const SUPER_MODE_DURATION = 10000 
+const CIRCLE_RADIUS = 2 
 
 let score = 0
 let superScore = 0

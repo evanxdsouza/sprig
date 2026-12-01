@@ -1,14 +1,16 @@
 /*
 @title: Super Mari-O
 @author: EVan XaVier
+@description: A collector game about a bureaucrat who is chasing after coins, also tree mushroom sort of guy chases after him. 
 @tags: ['collector', 'arcade']
-@addedOn: 2025-05-19
+@addedOn: 2026-12-01
 */
 
 const player = "p"
 const coin = "c"
 const superCoin = "s"
 const obstacle = "o"
+const enemy = "e"
 
 setLegend(
   [player, bitmap`
@@ -78,6 +80,23 @@ setLegend(
 ................
 ................
 ................
+................`],
+  [enemy, bitmap`
+................
+......0000......
+.....0DDDD0.....
+....0DDDDDD0....
+...0D0D00D0D0...
+...0DDDDDDDD0...
+....00000000....
+.....0FFFF0.....
+.....0FFFF0.....
+....000..000....
+................
+................
+................
+................
+................
 ................`]
 )
 
@@ -85,20 +104,22 @@ setSolids([])
 
 const MAP_WIDTH = 8
 const MAP_HEIGHT = 8
-const TOTAL_TILES = MAP_WIDTH * MAP_HEIGHT  // 64
-const FILL_THRESHOLD = 0.85  // grid considered "full" at 85%
-const SUPER_MODE_DURATION = 10000  // 10 seconds in ms
-const CIRCLE_RADIUS = 2  // radius of the orbiting ring
+const TOTAL_TILES = MAP_WIDTH * MAP_HEIGHT // 64
+const FILL_THRESHOLD = 0.85 // grid considered "full" at 85%
+const SUPER_MODE_DURATION = 10000 // 10 seconds in ms
+const CIRCLE_RADIUS = 2 // radius of the orbiting ring
 
 let score = 0
 let superScore = 0
 let coinCount = 0
 let obstacleCount = 0
+let moveCounter = 0
 let inSuperMode = false
 let superModeTimer = null
 let superModeCoinsAtStart = 0
 let superModeCoinsCollected = 0
-let circleAngle = 0  // current rotation angle of the circle
+let circleAngle = 0
+let gameOver = false
 
 setMap(map`
 ........
@@ -112,7 +133,6 @@ setMap(map`
 
 addSprite(1, 1, player)
 
-// ── Utility ──────────────────────────────────────────────────────────────────
 
 function emptyTiles() {
   let empty = []
@@ -132,20 +152,27 @@ function randomEmpty() {
   return tiles[Math.floor(Math.random() * tiles.length)]
 }
 
-function totalSprites() {
-  return getAll(coin).length + getAll(obstacle).length + getAll(superCoin).length
-}
-
-// ── Spawning ─────────────────────────────────────────────────────────────────
 
 function spawnCoin() {
   const t = randomEmpty()
-  if (t) { addSprite(t.x, t.y, coin); coinCount++ }
+  if (t) {
+    addSprite(t.x, t.y, coin)
+    coinCount++
+  }
 }
 
 function spawnObstacle() {
   const t = randomEmpty()
-  if (t) { addSprite(t.x, t.y, obstacle); obstacleCount++ }
+  if (t) {
+    addSprite(t.x, t.y, obstacle)
+    obstacleCount++
+  }
+}
+
+function spawnEnemy() {
+  if (getAll(enemy).length >= 3) return
+  const t = randomEmpty()
+  if (t) addSprite(t.x, t.y, enemy)
 }
 
 function maybeSpawnSuper() {
@@ -155,7 +182,30 @@ function maybeSpawnSuper() {
   }
 }
 
-// ── Super coin map effect ─────────────────────────────────────────────────────
+
+function moveEnemies() {
+  const dirs = [
+    { dx: 1, dy: 0 },
+    { dx: -1, dy: 0 },
+    { dx: 0, dy: 1 },
+    { dx: 0, dy: -1 }
+  ]
+
+  getAll(enemy).forEach(e => {
+    const d = dirs[Math.floor(Math.random() * dirs.length)]
+    const nx = e.x + d.dx
+    const ny = e.y + d.dy
+
+    if (nx >= 0 && nx < MAP_WIDTH && ny >= 0 && ny < MAP_HEIGHT) {
+      const blocked = getAll().some(s => s.x === nx && s.y === ny && (s.type === obstacle || s.type === enemy))
+      if (!blocked) {
+        e.x = nx
+        e.y = ny
+      }
+    }
+  })
+}
+
 
 function applySuperEffect() {
   const targetCoins = Math.floor(coinCount * 1.5)
@@ -166,7 +216,6 @@ function applySuperEffect() {
   for (let i = 0; i < obstaclesToAdd; i++) spawnObstacle()
 }
 
-// ── Grid full check ───────────────────────────────────────────────────────────
 
 function checkGridFull() {
   if (inSuperMode) return
@@ -177,19 +226,15 @@ function checkGridFull() {
 }
 
 function triggerGridPurgeAndSuperMode() {
-  // Remove half of each type
-  const allCoins = getAll(coin)
-  const allObstacles = getAll(obstacle)
-  const allSupers = getAll(superCoin)
-
   const removeHalf = (arr) => {
     const half = Math.floor(arr.length / 2)
     for (let i = 0; i < half; i++) arr[i].remove()
   }
 
-  removeHalf(allCoins)
-  removeHalf(allObstacles)
-  removeHalf(allSupers)
+  removeHalf(getAll(coin))
+  removeHalf(getAll(obstacle))
+  removeHalf(getAll(superCoin))
+  getAll(enemy).forEach(e => e.remove()) // Clear Goombas for Super Mode
 
   coinCount = getAll(coin).length
   obstacleCount = getAll(obstacle).length
@@ -197,7 +242,6 @@ function triggerGridPurgeAndSuperMode() {
   enterSuperMode()
 }
 
-// ── Super Mode ────────────────────────────────────────────────────────────────
 
 function enterSuperMode() {
   inSuperMode = true
@@ -206,32 +250,26 @@ function enterSuperMode() {
   circleAngle = 0
 
   updateText()
-  positionCircle()  // arrange everything into the circle immediately
+  positionCircle()
 
-  // After 10 seconds, evaluate survival
   superModeTimer = setTimeout(() => {
     endSuperMode()
   }, SUPER_MODE_DURATION)
 }
 
-// Positions all coins and obstacles in a circle around the player.
-// On each call (i.e. each move), the circle jumps to a random offset angle.
 function positionCircle() {
   const p = getFirst(player)
   const allItems = [...getAll(coin), ...getAll(obstacle), ...getAll(superCoin)]
   const count = allItems.length
   if (count === 0) return
 
-  // Jump the circle to a random angle each time Mari-O moves
   circleAngle = Math.random() * 2 * Math.PI
 
-  // Place items evenly around CIRCLE_RADIUS, centred on player
   allItems.forEach((sprite, i) => {
     const angle = circleAngle + (2 * Math.PI * i) / count
     let nx = p.x + Math.round(CIRCLE_RADIUS * Math.cos(angle))
     let ny = p.y + Math.round(CIRCLE_RADIUS * Math.sin(angle))
 
-    // Clamp to grid bounds
     nx = Math.max(0, Math.min(MAP_WIDTH - 1, nx))
     ny = Math.max(0, Math.min(MAP_HEIGHT - 1, ny))
 
@@ -242,28 +280,25 @@ function positionCircle() {
 
 function endSuperMode() {
   inSuperMode = false
-  if (superModeTimer) { clearTimeout(superModeTimer); superModeTimer = null }
+  if (superModeTimer) {
+    clearTimeout(superModeTimer)
+    superModeTimer = null
+  }
 
   const required = Math.ceil(superModeCoinsAtStart * 0.5)
 
   if (superModeCoinsCollected < required) {
-    // Game over — insufficient performance
     clearText()
     addText("GAME OVER", { x: 2, y: 3, color: color`2` })
     addText(`Got ${superModeCoinsCollected}/${required}`, { x: 2, y: 4, color: color`9` })
     addText("Press i to", { x: 2, y: 5, color: color`9` })
     addText("restart", { x: 3, y: 6, color: color`9` })
-    // Freeze all input by setting a dead flag
     gameOver = true
   } else {
-    // Survived — resume normal play
     updateText()
   }
 }
 
-// ── Text ──────────────────────────────────────────────────────────────────────
-
-let gameOver = false
 
 function updateText() {
   clearText()
@@ -279,21 +314,30 @@ function updateText() {
   }
 }
 
-// ── Initial spawns ────────────────────────────────────────────────────────────
 
 spawnCoin()
 spawnCoin()
 spawnObstacle()
+spawnEnemy()
 updateText()
 
-// ── Input ─────────────────────────────────────────────────────────────────────
 
-onInput("w", () => { if (!gameOver) getFirst(player).y -= 1 })
-onInput("s", () => { if (!gameOver) getFirst(player).y += 1 })
-onInput("a", () => { if (!gameOver) getFirst(player).x -= 1 })
-onInput("d", () => { if (!gameOver) getFirst(player).x += 1 })
+function movePlayer(dx, dy) {
+  if (gameOver) return
+  const p = getFirst(player)
+  const nx = p.x + dx
+  const ny = p.y + dy
+  if (nx >= 0 && nx < MAP_WIDTH && ny >= 0 && ny < MAP_HEIGHT) {
+    p.x = nx
+    p.y = ny
+  }
+}
 
-// Restart
+onInput("w", () => movePlayer(0, -1))
+onInput("s", () => movePlayer(0, 1))
+onInput("a", () => movePlayer(-1, 0))
+onInput("d", () => movePlayer(1, 0))
+
 onInput("i", () => {
   if (gameOver) {
     gameOver = false
@@ -301,30 +345,38 @@ onInput("i", () => {
     superScore = 0
     coinCount = 0
     obstacleCount = 0
+    moveCounter = 0
     inSuperMode = false
-    if (superModeTimer) { clearTimeout(superModeTimer); superModeTimer = null }
+    if (superModeTimer) {
+      clearTimeout(superModeTimer)
+      superModeTimer = null
+    }
 
-    // Clear all sprites and reset
     getAll(coin).forEach(s => s.remove())
     getAll(obstacle).forEach(s => s.remove())
     getAll(superCoin).forEach(s => s.remove())
+    getAll(enemy).forEach(s => s.remove())
     getFirst(player).x = 1
     getFirst(player).y = 1
 
     spawnCoin()
     spawnCoin()
     spawnObstacle()
+    spawnEnemy()
     updateText()
   }
 })
 
-// ── After each move ───────────────────────────────────────────────────────────
 
 afterInput(() => {
   if (gameOver) return
   const p = getFirst(player)
+  moveCounter++
 
-  // Regular coin
+  if (!inSuperMode && moveCounter % 2 === 0) {
+    moveEnemies()
+  }
+
   getAll(coin).filter(c => c.x === p.x && c.y === p.y).forEach(c => {
     c.remove()
     coinCount--
@@ -335,10 +387,10 @@ afterInput(() => {
       spawnCoin()
       maybeSpawnSuper()
       if (score % 3 === 0) spawnObstacle()
+      if (score % 8 === 0) spawnEnemy()
     }
   })
 
-  // Super coin
   getAll(superCoin).filter(s => s.x === p.x && s.y === p.y).forEach(s => {
     s.remove()
     superScore += 1
@@ -346,7 +398,6 @@ afterInput(() => {
     if (!inSuperMode) applySuperEffect()
   })
 
-  // Obstacle
   getAll(obstacle).filter(ob => ob.x === p.x && ob.y === p.y).forEach(ob => {
     ob.remove()
     obstacleCount--
@@ -354,10 +405,14 @@ afterInput(() => {
     if (!inSuperMode) spawnObstacle()
   })
 
-  // Reposition circle if in super mode
+  getAll(enemy).filter(en => en.x === p.x && en.y === p.y).forEach(en => {
+    en.remove()
+    score = Math.max(0, score - 3)
+    if (!inSuperMode) spawnEnemy()
+  })
+
   if (inSuperMode) positionCircle()
 
-  // Check if grid is getting full
   checkGridFull()
 
   updateText()
